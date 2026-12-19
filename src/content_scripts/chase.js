@@ -1621,6 +1621,7 @@ async function _runHealthCheck() {
         } catch(err) {
             alertOut.push(`ERROR: ${TESTS[i].name}\n${err.message}`);
             log(`ERROR: ${TESTS[i].name}`)
+            console.error(err);
             anyFailed = true;
         }
         if(result) {
@@ -1641,9 +1642,19 @@ async function _runHealthCheck() {
     } else {
         alertOut.unshift("✅ OK - all tests pass");
     }
+    const report = alertOut.join("\n");
+    // Plain console.log (not log()) so newlines aren't JSON-escaped and the
+    // report can be copied from DevTools; alert() text can't be selected.
+    console.log(
+        "===== HEALTH CHECK REPORT =====\n"
+        + `version: ${chrome.runtime.getManifest().version}\n`
+        + `time: ${new Date().toISOString()}\n`
+        + report
+        + "\n===== END HEALTH CHECK REPORT ====="
+    );
     clickAccountsButton();
     setTimeout(() => {
-        alert(alertOut.join("\n"));
+        alert(report + "\n\n(This report is also printed to the browser console: F12 → Console.)");
     }, 500);
 }
 
