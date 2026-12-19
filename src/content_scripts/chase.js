@@ -1691,7 +1691,13 @@ async function _runHealthCheck() {
         + report
         + "\n===== END HEALTH CHECK REPORT ====="
     );
-    clickAccountsButton();
+    try {
+        clickAccountsButton();
+    } catch(err) {
+        // A test that stops on the accounts page leaves no breadcrumb to
+        // click. Don't let that replace the report with a TypeError.
+        log("could not click accounts breadcrumb: " + err.message);
+    }
     setTimeout(() => {
         alert(report + "\n\n(This report is also printed to the browser console: F12 → Console.)");
     }, 500);
