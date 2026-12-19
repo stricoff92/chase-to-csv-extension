@@ -94,6 +94,12 @@ const elementSelectors = new Map([
     ], [
         "accountNumber",
         ".account-number",
+    ], [
+        "accountNumberModal",
+        "#account-and-routing-number",
+    ], [
+        "accountNumberModalLegacy",
+        "mds-dialog-modal",
     ]
 ]);
 
@@ -281,11 +287,34 @@ function getChaseCurrentAccountNumber() {
 }
 
 function findAndCloseModal() {
-    (document.querySelector("mds-dialog-modal")
-        .shadowRoot.querySelector("mds-sticky-footer")
-        .shadowRoot.querySelector("mds-button")
-        .click()
-    );
+    // Current markup: a plain-DOM sheet with a hashed-class <button>Close</button>.
+    // The button may sit beside the sheet rather than in it, so search outward
+    // from the sheet and take the nearest match.
+    const sheet = document.querySelector(getElementSelector("accountNumberModal"));
+    if (sheet) {
+        const isClose = (btn) => (
+            btn.innerText.trim().toLowerCase() === "close"
+            || /^close$/i.test(btn.getAttribute("aria-label") || "")
+        );
+        for (let scope = sheet; scope && scope !== document; scope = scope.parentElement) {
+            const btn = Array.from(scope.querySelectorAll("button")).find(isClose);
+            if (btn) {
+                btn.click();
+                return;
+            }
+        }
+    }
+    // Legacy markup (mds-dialog-modal web component), kept in case Chase rolls back.
+    const legacy = document.querySelector(getElementSelector("accountNumberModalLegacy"));
+    const legacyBtn = legacy
+        && legacy.shadowRoot
+        && legacy.shadowRoot.querySelector("mds-sticky-footer")
+        && legacy.shadowRoot.querySelector("mds-sticky-footer").shadowRoot.querySelector("mds-button");
+    if (legacyBtn) {
+        legacyBtn.click();
+        return;
+    }
+    throw new Error("could not find the account number modal's close button");
 }
 
 async function openAccountDetailsModal() {
@@ -332,7 +361,14 @@ async function getChaseAccountNumberFromModal(closeModal) {
                 const result = accountNumberContainer.innerText.split("\n")[1];
                 log(`found result ${result}`);
                 if(closeModal) {
-                    findAndCloseModal();
+                    try {
+                        findAndCloseModal();
+                    } catch(err) {
+                        // Thrown inside a setTimeout, this would otherwise
+                        // never resolve and the run would silently hang.
+                        log(err.message);
+                        alert(`Could not close the account number popup (${err.message}). Chase may have changed its page. Run the Health Check.`);
+                    }
                 }
                 resolve(result);
             } else {
@@ -1621,7 +1657,11 @@ async function _runHealthCheck() {
         } catch(err) {
             alertOut.push(`ERROR: ${TESTS[i].name}\n${err.message}`);
             log(`ERROR: ${TESTS[i].name}`)
+            console.error(err);
             anyFailed = true;
+            // Stop like a FAIL does: later tests assume this one left the
+            // page in a known state (e.g. modal closed).
+            break;
         }
         if(result) {
             alertOut.push(`FAIL: ${TESTS[i].name}`);
@@ -1641,9 +1681,25 @@ async function _runHealthCheck() {
     } else {
         alertOut.unshift("✅ OK - all tests pass");
     }
-    clickAccountsButton();
+    const report = alertOut.join("\n");
+    // Plain console.log (not log()) so newlines aren't JSON-escaped and the
+    // report can be copied from DevTools; alert() text can't be selected.
+    console.log(
+        "===== HEALTH CHECK REPORT =====\n"
+        + `version: ${chrome.runtime.getManifest().version}\n`
+        + `time: ${new Date().toISOString()}\n`
+        + report
+        + "\n===== END HEALTH CHECK REPORT ====="
+    );
+    try {
+        clickAccountsButton();
+    } catch(err) {
+        // A test that stops on the accounts page leaves no breadcrumb to
+        // click. Don't let that replace the report with a TypeError.
+        log("could not click accounts breadcrumb: " + err.message);
+    }
     setTimeout(() => {
-        alert(alertOut.join("\n"));
+        alert(report + "\n\n(This report is also printed to the browser console: F12 → Console.)");
     }, 500);
 }
 
