@@ -10,12 +10,25 @@ The client uses the extension on more than one computer and doesn't want to expo
 
 Two releases:
 
-1. **Phase 1 (1.9): Snapshots.** One file holds the lookup table and all the scraper settings. It replaces the lookup table's CSV import/export. The client saves a snapshot on their main computer.
+1. **Phase 1 (1.9): Snapshots.** One file holds the lookup table and all the scraper settings. Snapshots get their own page, and the lookup table page loses its CSV import/export. The client saves a snapshot on their main computer.
 2. **Phase 2 (2.0): Sync.** The table and settings move to `chrome.storage.sync`. The extension's ID changes, so it starts empty, and the client restores their snapshot once. Sync then carries the data to the other computers.
 
 **We don't ship phase 2 until we know the client has saved a snapshot.** When phase 1 ships, we tell them to save a new snapshot if they change the table or settings before phase 2 ships.
 
 Snapshots stay after phase 2, as the backup (sync isn't one).
+
+### Branches
+
+Both phases are built up front. Only the releases are staggered.
+
+1. Branch `phase-1` from `master`. Do all the phase 1 work there, including the bump to 1.9.
+2. Branch `phase-2` from `phase-1`. Do all the phase 2 work there, including the bump to 2.0.
+3. Merge `phase-1` into `master`. That's the 1.9 release.
+4. When the client confirms they've saved a snapshot, merge `phase-2` into `master`. That's the 2.0 release.
+
+If `phase-1` changes after `phase-2` is branched (for example a fix found while testing phase 1), merge `phase-1` into `phase-2` so phase 2 builds on the version that shipped.
+
+Don't merge `phase-2` early. A merge to `master` is a release, and the popup's update check makes every user pull it.
 
 ## Phase 1: Snapshots
 
@@ -43,32 +56,40 @@ A JSON file, `bank-to-csv-snapshot-<ts>.json`:
 - `settings` holds parsed values, not the JSON strings that are in storage. Save runs `JSON.parse` on the JSON settings and restore runs `JSON.stringify`. `plugAccountId` is already a plain string. A setting that isn't set is left out.
 - Not included: `lastRun*`, `onPage`, `running`.
 
+### Snapshots page
+
+A new page, `src/page/snapshots.html`, opened from a new **Snapshots** link in the popup next to View Accounts and Compare CSVs. It has two actions, **Save snapshot** and **Restore snapshot**, and says in one line that a snapshot holds the account list and all the settings.
+
 ### Save
 
-**Save snapshot** on the lookup table page reads `data` and the five settings and downloads the file. Use a `Blob` and `URL.createObjectURL`, not an `encodeURI` data URI.
+**Save snapshot** reads `data` and the five settings and downloads the file. Use a `Blob` and `URL.createObjectURL`, not an `encodeURI` data URI.
 
 Save runs the same checks as restore and refuses with an `alert` listing the problems. The old CSV import never caught duplicates inside a file, so the current table may already have some. Without this check, the client could save a snapshot that restore later rejects.
 
 ### Restore
 
-**Restore snapshot** on the lookup table page, with a file picker:
+**Restore snapshot**, with a file picker:
 
 1. Validate the whole file before writing anything: `format` and `formatVersion`, both IDs `[A-Za-z0-9]+`, no duplicate bank IDs or accounting IDs in the file, and `settings` values of the right type.
 2. Confirm: "This replaces your 212 mappings and your settings with the snapshot's 208 mappings and settings. Continue?"
-3. `set` `data` and the snapshot's settings, and `remove` the settings the snapshot doesn't have. Reload the page.
+3. `set` `data` and the snapshot's settings, and `remove` the settings the snapshot doesn't have. Then `alert` that the restore worked, with the number of mappings.
 
 Restore replaces. It doesn't merge.
 
-### Removed
+### Lookup table page
 
-The lookup table's **Import CSV** box (file picker, "skip first row", Import button) and the **Export to CSV** link. The generated journal-entry CSVs don't change.
+Loses the **Import CSV** box (file picker, "skip first row", Import button) and the **Export to CSV** link. It gets nothing in their place. Add, delete and Clear stay. Clear's confirm message changes from "make sure you have downloaded an up to date copy" to "save a snapshot first".
+
+The generated journal-entry CSVs don't change.
 
 ### Changes by file
 
 | File | Change |
 |---|---|
-| `src/page/account-table.html` | Replace the Import CSV box and the Export to CSV link with Save snapshot and Restore snapshot. Say that a snapshot includes the scraper settings. |
-| `src/page/account-table.js` | Delete the CSV import/export handlers. Add save and restore. |
+| `src/page/snapshots.html` / `.js` | New: the Snapshots page, with save and restore. |
+| `src/popup/popup.html` / `.js` | Add a **Snapshots** link that opens `snapshots.html`, like the other page links. |
+| `src/page/account-table.html` | Remove the Import CSV box and the Export to CSV link. |
+| `src/page/account-table.js` | Delete the CSV import/export handlers. Update Clear's confirm message. |
 | `manifest.json` | Bump `version` to `1.9`. |
 | `src/keys.md` | Document the snapshot format. |
 | `CLAUDE.md` | Replace the CSV import/export mentions with snapshots. |
@@ -80,7 +101,8 @@ The lookup table's **Import CSV** box (file picker, "skip first row", Import but
 2. Change a mapping and a setting, restore, and check that both are back (open the popup for the settings).
 3. Restore a file with a duplicate, an invalid ID, or the wrong `format`. It's rejected and nothing changes.
 4. Add a duplicate to `data` in DevTools and save. Save refuses.
-5. Restore into an empty table on a fresh profile.
+5. The lookup table page has no import or export left, and add, delete and Clear still work.
+6. Restore into an empty table on a fresh profile.
 
 ## Phase 2: Sync
 
@@ -176,7 +198,8 @@ Details:
 | `src/popup/popup.html` | Load `store.js` before `popup.js`. |
 | `src/popup/popup.js` | Split the `onLoadKeys` read into `local` (`onPage`, `running`) and `SettingsStore` (everything else). Replace the five separate settings `set` calls in the start handler with **one** `SettingsStore.set({...})`. |
 | `src/page/account-table.html` | Load `store.js` before `account-table.js`. |
-| `src/page/account-table.js` | Render, add, delete, clear, and snapshot save and restore all go through `MappingStore` and `SettingsStore`. Restore is `MappingStore.replaceAll` plus one `SettingsStore.set`. The usage bar uses `MappingStore.usage()` against `chrome.storage.sync.QUOTA_BYTES`. When the table is empty, show "Restore a snapshot to get started." |
+| `src/page/account-table.js` | Render, add, delete and clear go through `MappingStore`. The usage bar uses `MappingStore.usage()` against `chrome.storage.sync.QUOTA_BYTES`. When the table is empty, show "Empty? Restore a snapshot on the Snapshots page." |
+| `src/page/snapshots.html` / `.js` | Load `store.js`. Save reads through `MappingStore.getAll()` and `SettingsStore.get()`. Restore is `MappingStore.replaceAll` plus `SettingsStore.set` (and a remove for missing settings). |
 | `src/page/compare-csvs.html` / `.js` | Load `store.js`. `getBankToAccountingMapping()` → `MappingStore.getAll()`. Preload settings → `SettingsStore.get()`. |
 | `src/background.js` | No change (it only resets `onPage`/`running` in local). |
 | `src/keys.md` | Split into "sync keys" and "local keys". Document the `m:N` buckets and the hash. |
@@ -190,7 +213,7 @@ Details:
 The phase 1 snapshot is the migration, so 2.0 has no migration code.
 
 1. Before 2.0 ships: the client has a current snapshot from their main computer (see Rollout).
-2. On any computer: pull 2.0 and reload. The table and settings are empty. Restore the snapshot on the lookup table page.
+2. On any computer: pull 2.0 and reload. The table and settings are empty. Restore the snapshot on the Snapshots page.
 3. On the other computers: make sure Chrome is signed in with sync on, pull 2.0 and reload. The table and settings arrive by themselves, usually within seconds.
 
 Generating the key (one time, by the developer):
